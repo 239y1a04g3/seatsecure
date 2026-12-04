@@ -34,6 +34,7 @@ export default function EventsPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [bookings, setBookings] = useState<Record<string, Booking>>({});
   const [availability, setAvailability] = useState<Record<string, Availability>>({});
+  const [availabilityError, setAvailabilityError] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [venue, setVenue] = useState("");
@@ -45,7 +46,15 @@ export default function EventsPage() {
   const [message, setMessage] = useState("");
 
   const refreshData = useCallback(async () => {
-    const { data: authData } = await supabase.auth.getUser();
+    setLoading(true);
+    setAvailabilityError("");
+
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+
+    if (authError) {
+      console.error("Auth error:", authError);
+    }
+
     const user = authData.user;
     setUserId(user?.id || null);
 
@@ -74,11 +83,13 @@ export default function EventsPage() {
         setMessage(bookingError.message);
       } else {
         const bookingMap: Record<string, Booking> = {};
+
         (bookingData || []).forEach((booking: Booking) => {
           if (!bookingMap[booking.event_id]) {
             bookingMap[booking.event_id] = booking;
           }
         });
+
         setBookings(bookingMap);
       }
     } else {
@@ -93,20 +104,48 @@ export default function EventsPage() {
         );
 
         if (error) {
-          return [event.id, null] as const;
+          console.error("Availability error:", error);
+          return {
+            id: event.id,
+            result: null,
+            error: error.message,
+          };
         }
 
         const result = Array.isArray(data) ? data[0] : data;
-        return [event.id, result as Availability] as const;
+
+        if (!result) {
+          console.error("Availability returned empty data for:", event.id);
+          return {
+            id: event.id,
+            result: null,
+            error: "The availability function returned no data.",
+          };
+        }
+
+        return {
+          id: event.id,
+          result: result as Availability,
+          error: null,
+        };
       })
     );
 
     const availabilityMap: Record<string, Availability> = {};
-    availabilityResults.forEach(([id, result]) => {
-      if (result) availabilityMap[id] = result;
+    const errors: string[] = [];
+
+    availabilityResults.forEach((item) => {
+      if (item.result) {
+        availabilityMap[item.id] = item.result;
+      }
+
+      if (item.error) {
+        errors.push(item.error);
+      }
     });
 
     setAvailability(availabilityMap);
+    setAvailabilityError(errors.length ? errors.join(" | ") : "");
     setLoading(false);
   }, []);
 
@@ -122,6 +161,11 @@ export default function EventsPage() {
 
     if (!data.user) {
       setMessage("Please login before creating an event.");
+      return;
+    }
+
+    if (!eventDate) {
+      setMessage("Please select an event date and time.");
       return;
     }
 
@@ -170,11 +214,13 @@ export default function EventsPage() {
     } else {
       const result = Array.isArray(data) ? data[0] : data;
       const booking = result as Booking;
+
       setMessage(
         booking.status === "held"
           ? "Seat held for 2 minutes! Confirm your booking soon."
           : `Booking status: ${booking.status}`
       );
+
       await refreshData();
     }
 
@@ -194,11 +240,13 @@ export default function EventsPage() {
     } else {
       const result = Array.isArray(data) ? data[0] : data;
       const booking = result as Booking;
+
       setMessage(
         booking.status === "confirmed"
           ? "Booking confirmed successfully!"
           : `Your booking status is ${booking.status}.`
       );
+
       await refreshData();
     }
 
@@ -225,10 +273,11 @@ export default function EventsPage() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white p-6">
-      <nav className="flex justify-between items-center border-b border-slate-800 pb-5">
+      <nav className="flex flex-wrap justify-between items-center gap-4 border-b border-slate-800 pb-5">
         <Link href="/" className="text-2xl font-bold text-blue-400">
           SeatSecure
         </Link>
+
         <div className="flex gap-5">
           <Link href="/" className="text-slate-300">Home</Link>
           <Link href="/login" className="text-blue-400">Login</Link>
@@ -237,6 +286,7 @@ export default function EventsPage() {
 
       <section className="max-w-5xl mx-auto py-10">
         <h1 className="text-4xl font-bold">Explore Events</h1>
+
         <p className="text-slate-400 mt-3">
           Discover upcoming events and book your seats securely.
         </p>
@@ -255,21 +305,25 @@ export default function EventsPage() {
                 placeholder="Event Title"
                 className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3"
               />
+
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Event Description"
                 className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3"
               />
+
               <input
                 value={venue}
                 onChange={(e) => setVenue(e.target.value)}
                 placeholder="Event Venue"
                 className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3"
               />
+
               <label className="block text-sm text-slate-300">
                 Event Date and Time
               </label>
+
               <input
                 required
                 type="datetime-local"
@@ -277,6 +331,7 @@ export default function EventsPage() {
                 onChange={(e) => setEventDate(e.target.value)}
                 className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3"
               />
+
               <input
                 required
                 type="number"
@@ -286,6 +341,7 @@ export default function EventsPage() {
                 placeholder="Total Seats"
                 className="w-full rounded-lg bg-slate-800 border border-slate-700 p-3"
               />
+
               <button
                 type="submit"
                 disabled={saving}
@@ -303,6 +359,12 @@ export default function EventsPage() {
 
         {message && (
           <p className="mt-5 text-center text-blue-300">{message}</p>
+        )}
+
+        {availabilityError && (
+          <div className="mt-5 rounded-lg border border-red-500 bg-red-950 p-4 text-sm text-red-300">
+            Availability Error: {availabilityError}
+          </div>
         )}
 
         <h2 className="text-2xl font-bold mt-12">Available Events</h2>
@@ -326,20 +388,32 @@ export default function EventsPage() {
                 <h3 className="text-2xl font-bold text-blue-400">
                   {event.title}
                 </h3>
-                <p className="mt-3 text-slate-300">{event.description}</p>
+
+                <p className="mt-3 text-slate-300">
+                  {event.description}
+                </p>
+
                 <p className="mt-3 text-sm text-slate-400">
                   Venue: {event.venue || "Not specified"}
                 </p>
+
                 <p className="mt-2 text-sm text-slate-400">
                   Date: {new Date(event.event_date).toLocaleString()}
                 </p>
 
                 <div className="mt-5 rounded-lg bg-slate-800 p-4 text-sm">
                   <p>Total Seats: {seats?.total_seats ?? event.capacity}</p>
-                  <p className="mt-1">Confirmed: {seats?.confirmed_seats ?? "Loading..."}</p>
-                  <p className="mt-1">Temporary Holds: {seats?.held_seats ?? "Loading..."}</p>
+
+                  <p className="mt-1">
+                    Confirmed: {seats?.confirmed_seats ?? "Not available"}
+                  </p>
+
+                  <p className="mt-1">
+                    Temporary Holds: {seats?.held_seats ?? "Not available"}
+                  </p>
+
                   <p className="mt-1 font-bold text-green-400">
-                    Available: {seats?.available_seats ?? "Loading..."}
+                    Available: {seats?.available_seats ?? "Not available"}
                   </p>
                 </div>
 
@@ -354,7 +428,9 @@ export default function EventsPage() {
                         }
                         className="w-full rounded-lg bg-blue-600 p-3 font-semibold hover:bg-blue-700 disabled:opacity-50"
                       >
-                        {busyEventId === event.id ? "Please wait..." : "Hold 1 Seat"}
+                        {busyEventId === event.id
+                          ? "Please wait..."
+                          : "Hold 1 Seat"}
                       </button>
                     )}
 
@@ -363,6 +439,7 @@ export default function EventsPage() {
                         <p className="text-yellow-400 text-sm">
                           Seat held. Please confirm within 2 minutes.
                         </p>
+
                         <button
                           onClick={() => confirmBooking(booking.id, event.id)}
                           disabled={busyEventId === event.id}
@@ -370,6 +447,7 @@ export default function EventsPage() {
                         >
                           Confirm Booking
                         </button>
+
                         <button
                           onClick={() => cancelBooking(booking.id, event.id)}
                           disabled={busyEventId === event.id}
@@ -385,6 +463,7 @@ export default function EventsPage() {
                         <p className="text-green-400 font-semibold">
                           Booking Confirmed!
                         </p>
+
                         <button
                           onClick={() => cancelBooking(booking.id, event.id)}
                           disabled={busyEventId === event.id}
@@ -400,6 +479,13 @@ export default function EventsPage() {
             );
           })}
         </div>
+
+        <button
+          onClick={() => void refreshData()}
+          className="mt-8 rounded-lg border border-blue-500 px-5 py-3 text-blue-300"
+        >
+          Refresh Events
+        </button>
       </section>
     </main>
   );
